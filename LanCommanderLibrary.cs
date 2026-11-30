@@ -1372,6 +1372,110 @@ namespace LanCommanderDirect
                 MenuSection = "LANCommander",
                 Action = a => LcUpdater.Enqueue(PlayniteApi, this, games)
             };
+
+            // one "Uninstall <variant>" entry for every variant that is on disk
+            var cfg = LoadConfigQuiet();
+            if (cfg == null) yield break;
+
+            var map = LcVariants.Load(VariantsPath);
+            foreach (var game in games)
+            {
+                List<LcVariant> list;
+                if (string.IsNullOrEmpty(game.GameId) || !map.TryGetValue(game.GameId, out list)) continue;
+
+                foreach (var variant in list)
+                {
+                    if (!Directory.Exists(LcVariants.Dir(cfg, variant))) continue;
+
+                    var g = game;
+                    var v = variant;
+                    yield return new GameMenuItem
+                    {
+                        Description = "Uninstall " + v.Title + (games.Count > 1 ? " (" + g.Name + ")" : ""),
+                        MenuSection = "LANCommander",
+                        Action = a => UninstallVariant(cfg, g, v)
+                    };
+                }
+            }
+        }
+
+        /// <summary>
+        /// Deletes the folder of one variant (the base game stays installed). The launch option stays in Playnite,
+        /// so picking it again installs the variant again.
+        /// </summary>
+        void UninstallVariant(LcConfig cfg, Game game, LcVariant v)
+        {
+            var vid = Guid.Parse(v.VariantId);
+            var dir = LcVariants.Dir(cfg, v);
+
+            if (!LcJobs.TryBegin(vid))
+            {
+                PlayniteApi.Dialogs.ShowMessage(v.Title + " is being installed right now. Try again when it is done.", "LANCommander");
+                return;
+            }
+
+            try
+            {
+                if (!Directory.Exists(dir))
+                {
+                    PlayniteApi.Dialogs.ShowMessage(v.Title + " is not installed.", "LANCommander");
+                    return;
+                }
+
+                // only ever delete inside our own install root
+                if (!LcPaths.IsUnder(dir, cfg.InstallRoot))
+                {
+                    PlayniteApi.Dialogs.ShowErrorMessage(
+                        "The folder of " + v.Title + " is outside the LANCommander install folder, so it was not deleted:\n" + dir, "LANCommander");
+                    return;
+                }
+
+                var answer = PlayniteApi.Dialogs.ShowMessage(
+                    "Delete " + v.Title + " from this PC?\n\n" + dir + "\n\n" + game.Name + " itself stays installed. " +
+                    "Saves inside that folder are deleted with it.",
+                    "LANCommander", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Question);
+                if (answer != System.Windows.MessageBoxResult.Yes) return;
+
+                string error = null;
+                PlayniteApi.Dialogs.ActivateGlobalProgress(a =>
+                {
+                    try { Directory.Delete(dir, true); }
+                    catch (Exception e)
+                    {
+                        logger.Error(e, "LANCommander: could not delete " + dir);
+                        error = e.Message;
+                    }
+                }, new GlobalProgressOptions("Deleting " + v.Title + "...", false) { IsIndeterminate = true });
+
+                if (error != null)
+                {
+                    PlayniteApi.Dialogs.ShowErrorMessage("Could not delete the folder of " + v.Title + ": " + error, "LANCommander");
+                    return;
+                }
+
+                // the exe is gone, so the next pick of the launch option installs it again
+                var map = LcVariants.Load(VariantsPath);
+                List<LcVariant> list;
+                var stored = map.TryGetValue(game.GameId, out list) ? list.FirstOrDefault(x => x.VariantId == v.VariantId) : null;
+                if (stored != null)
+                {
+                    stored.Resolved = false;
+                    LcVariants.Save(VariantsPath, map);
+                }
+
+                PlayniteApi.Notifications.Remove("lc-install-" + vid);
+                PlayniteApi.Notifications.Add(new NotificationMessage("lc-install-" + vid,
+                    v.Title + " was uninstalled.", NotificationType.Info));
+            }
+            catch (Exception e)
+            {
+                logger.Error(e, "LANCommander: variant uninstall failed for " + v.Title);
+                PlayniteApi.Dialogs.ShowErrorMessage("Could not uninstall " + v.Title + ": " + e.Message, "LANCommander");
+            }
+            finally
+            {
+                LcJobs.End(vid);
+            }
         }
 
         public override IEnumerable<MainMenuItem> GetMainMenuItems(GetMainMenuItemsArgs args)

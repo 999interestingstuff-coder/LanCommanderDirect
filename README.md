@@ -164,4 +164,5 @@ Add the tag `not-a-variant` to a game to stop it from ever being treated as a va
 
 Variants that were imported as standalone games earlier are removed from Playnite on the next library update
 (their play time is not carried over). Uninstalling the base game also deletes the variant folders.
+To uninstall only a variant, right-click the base game, then LANCommander, then `Uninstall <variant name>` (shown for every variant that is on disk). The base game stays installed and the launch option stays, so picking it again installs it again.
 Archive updates for variants are not handled yet: a variant is installed once, from the newest archive at that time.
